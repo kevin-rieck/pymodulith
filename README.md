@@ -238,6 +238,9 @@ uv run ruff check .
 uv run ruff format --check .
 ```
 
+The experimental [composition inventory](experiments/composition_inventory/README.md)
+formats validated declarations for review; it is not a stable core API.
+
 Apply formatting with `uv run ruff format .`.
 Build a source distribution and wheel with `uv build`. CI also installs the
 wheel into a separate environment and runs `tests/wheel_smoke.py` outside the
