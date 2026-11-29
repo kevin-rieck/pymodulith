@@ -11,7 +11,10 @@ def _label(token: type) -> str:
 
 def _code(value: str) -> str:
     text = "".join(
-        escape(char) if char.isprintable() else f"&#{ord(char)};" for char in value
+        f"&#{ord(char)};"
+        if not char.isprintable() or char in "*_`[]!\\~"
+        else escape(char)
+        for char in value
     )
     return f"<code>{text}</code>"
 

@@ -15,8 +15,8 @@ Declared dependencies:
 ### <code>orders</code>
 
 Exports:
-- <code>examples.shop.orders.place_order.OrderSession</code>
-- <code>examples.shop.orders.place_order.PlaceOrder</code>
+- <code>examples.shop.orders.place&#95;order.OrderSession</code>
+- <code>examples.shop.orders.place&#95;order.PlaceOrder</code>
 
 Declared dependencies:
 - <code>examples.shop.contracts.Inventory</code> from <code>inventory</code>

@@ -46,7 +46,8 @@ def test_declared_unused_requirement_produces_small_diff():
     changes = [line for line in diff if line.startswith(("+", "-"))][2:]
     assert changes == [
         "-- None",
-        "+- <code>test_composition_inventory.Contract</code> from <code>owner</code>",
+        "+- <code>test&#95;composition&#95;inventory.Contract</code> "
+        "from <code>owner</code>",
         "+    m636f6e73756d6572 --> m6f776e6572",
     ]
 
@@ -72,8 +73,8 @@ def test_formatting_never_calls_factories_resources_or_lifespan():
     assert calls == []
     result = format_inventory(plan)
     assert (
-        "<code>test_composition_inventory.Contract</code> from <code>owner</code>"
-        in result
+        "<code>test&#95;composition&#95;inventory.Contract</code> "
+        "from <code>owner</code>" in result
     )
     assert "<code>builtins.int</code>" in result
     assert calls == []
@@ -93,7 +94,7 @@ def test_registration_order_does_not_change_contract_or_edge_order():
     result = inventory(False)
     assert result == inventory(True)
     assert result.index("<code>builtins.int</code>") < result.index(
-        "<code>test_composition_inventory.Contract</code>"
+        "<code>test&#95;composition&#95;inventory.Contract</code>"
     )
     assert result.count("m636f6e73756d6572 --> m6f776e6572") == 1
 
@@ -118,6 +119,32 @@ def test_empty_composition_has_no_invalid_empty_diagram():
     assert "```mermaid" not in result
 
 
+def test_markdown_delimiters_are_encoded_in_names_and_token_labels():
+    app_name = "app_*em*_`tick`[link](url)![img](url)\\*~~gone~~<&"
+    owner_name = "*owner*_[x](y)\\`z`"
+    token = type(
+        "*Token*_[link](url)![img](url)\\`tick`<&", (), {"__module__": "pkg_name"}
+    )
+    owner = Module(owner_name)
+    owner.provide(token, scope=Scope.APPLICATION, export=True)(lambda: None)
+    consumer = Module("consumer", requires=[token])
+    result = format_inventory(Application(app_name).include(owner, consumer).validate())
+
+    app_label = (
+        "app&#95;&#42;em&#42;&#95;&#96;tick&#96;&#91;link&#93;(url)"
+        "&#33;&#91;img&#93;(url)&#92;&#42;&#126;&#126;gone&#126;&#126;&lt;&amp;"
+    )
+    owner_label = "&#42;owner&#42;&#95;&#91;x&#93;(y)&#92;&#96;z&#96;"
+    token_label = (
+        "pkg&#95;name.&#42;Token&#42;&#95;&#91;link&#93;(url)"
+        "&#33;&#91;img&#93;(url)&#92;&#96;tick&#96;&lt;&amp;"
+    )
+    assert f"# Composition inventory: <code>{app_label}</code>" in result
+    assert f"### <code>{owner_label}</code>" in result
+    assert f"- <code>{token_label}</code>" in result
+    assert f"- <code>{token_label}</code> from <code>{owner_label}</code>" in result
+
+
 def test_order_and_special_names_are_safe():
     odd = 'a"#`<\n'
     token = type('Contract"`<', (), {"__module__": "odd&module"})
@@ -134,6 +161,6 @@ def test_order_and_special_names_are_safe():
     result = inventory(False)
     assert result == inventory(True)
     assert "<code>app&lt;&#10;</code>" in result
-    assert "<code>odd&amp;module.Contract&quot;`&lt;</code>" in result
+    assert "<code>odd&amp;module.Contract&quot;&#96;&lt;</code>" in result
     assert 'm612223603c0a["a#34;#35;#96;#60;#10;"]' in result
     assert result.count("```") == 2
