@@ -28,6 +28,7 @@ select = ["E", "F", "I", "UP", "B"]
 dev = [
     "dishka>=1.7,<2",
     "import-linter==2.11",
+    "opentelemetry-sdk>=1.30,<2",
     "pytest>=9.2.0",
     "ruff>=0.17.4",
     "ty>=0.0.99",
