@@ -7,6 +7,7 @@ from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from opentelemetry.sdk.trace.sampling import DEFAULT_ON
 from opentelemetry.trace import StatusCode, get_current_span
 
 from examples.shop.contracts import Inventory, OutOfStock, Receipt
@@ -16,9 +17,10 @@ from experiments.async_tracing import Boundaries, TracedInventory, traced_shop
 
 
 @pytest.fixture
-def telemetry():
+def telemetry(monkeypatch):
+    monkeypatch.setenv("OTEL_TRACES_SAMPLER", "always_off")
     exporter = InMemorySpanExporter()
-    tracer_provider = TracerProvider()
+    tracer_provider = TracerProvider(sampler=DEFAULT_ON)
     tracer_provider.add_span_processor(SimpleSpanProcessor(exporter))
     reader = InMemoryMetricReader()
     meter_provider = MeterProvider(metric_readers=[reader])
@@ -194,9 +196,10 @@ def test_concurrent_tasks_keep_separate_module_and_trace_context(telemetry):
         assert child.attributes["module.name"] != root.attributes["module.name"]
 
 
-def test_benchmark_smoke():
+def test_benchmark_smoke(monkeypatch):
     from experiments.async_tracing.__main__ import run
 
+    monkeypatch.setenv("OTEL_TRACES_SAMPLER", "always_off")
     result = asyncio.run(run(warmups=2, count=3, rounds=2))
     assert all(len(samples) == 2 for samples in result["round_ns_per_call"].values())
     assert all(value > 0 for value in result["median_ns_per_call"].values())
@@ -243,8 +246,15 @@ def test_concurrent_resolved_orders_have_separate_traces(telemetry):
         assert child.context.trace_id == root.context.trace_id
 
 
-def test_cancellation_of_orders_propagates_through_inventory(telemetry):
+@pytest.mark.parametrize("bad_message", [False, True])
+def test_cancellation_of_orders_propagates_through_inventory(telemetry, bad_message):
     boundaries, exporter, reader = telemetry
+
+    class Unformattable(str):
+        def __str__(self):
+            raise RuntimeError("cannot format cancellation message")
+
+    message = Unformattable("cancel") if bad_message else "cancel"
 
     async def run():
         app = traced_shop(boundaries, {"widget": 1}, [])
@@ -270,9 +280,10 @@ def test_cancellation_of_orders_propagates_through_inventory(telemetry):
 
                 task = asyncio.create_task(call_orders())
                 await entered.wait()
-                task.cancel()
-                with pytest.raises(asyncio.CancelledError):
+                task.cancel(message)
+                with pytest.raises(asyncio.CancelledError) as caught:
                     await task
+                assert caught.value.args[0] is message
 
     asyncio.run(run())
     child, parent, later = exporter.get_finished_spans()
@@ -288,11 +299,40 @@ def test_cancellation_of_orders_propagates_through_inventory(telemetry):
         for span in (child, parent)
     )
     assert later.status.status_code == StatusCode.UNSET
+    assert all(bool(span.events) != bad_message for span in (child, parent))
     assert {
         (p.attributes["module.name"], p.attributes["outcome"]): p.value
         for p in points(reader)
     } == {
         ("inventory", "cancelled"): 1,
         ("orders", "cancelled"): 1,
+        ("orders", "ok"): 1,
+    }
+
+
+def test_unformattable_business_error_is_preserved(telemetry):
+    boundaries, exporter, reader = telemetry
+
+    class UnformattableError(Exception):
+        def __str__(self):
+            raise RuntimeError("cannot format business error")
+
+    error = UnformattableError()
+    with pytest.raises(UnformattableError) as caught:
+        with boundaries.enter("orders", "place"):
+            raise error
+    assert caught.value is error
+    assert not get_current_span().get_span_context().is_valid
+    with boundaries.enter("orders", "place"):
+        pass
+    failed, later = exporter.get_finished_spans()
+    assert failed.status.status_code == StatusCode.ERROR
+    assert failed.status.description == "error" and not failed.events
+    assert later.parent is None and later.status.status_code == StatusCode.UNSET
+    assert {
+        (p.attributes["module.name"], p.attributes["outcome"]): p.value
+        for p in points(reader)
+    } == {
+        ("orders", "error"): 1,
         ("orders", "ok"): 1,
     }

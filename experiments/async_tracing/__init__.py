@@ -2,7 +2,7 @@
 
 import asyncio
 from collections.abc import Generator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from typing import Literal
 
@@ -58,8 +58,9 @@ class Boundaries:
                         if isinstance(error, asyncio.CancelledError)
                         else "error"
                     )
-                    span.record_exception(error)
                     span.set_status(Status(StatusCode.ERROR, outcome))
+                    with suppress(BaseException):
+                        span.record_exception(error)
                     raise
         finally:
             try:

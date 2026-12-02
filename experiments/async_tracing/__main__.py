@@ -18,6 +18,7 @@ from opentelemetry.sdk.trace.export import (
     SpanExporter,
     SpanExportResult,
 )
+from opentelemetry.sdk.trace.sampling import DEFAULT_ON
 from opentelemetry.trace import NoOpTracerProvider
 
 from examples.shop.orders.place_order import PlaceOrder
@@ -39,7 +40,9 @@ class DiscardExporter(SpanExporter):
 
 async def sample(enabled: bool, warmups: int, count: int) -> float:
     exporter = DiscardExporter()
-    tracer_provider = TracerProvider() if enabled else NoOpTracerProvider()
+    tracer_provider = (
+        TracerProvider(sampler=DEFAULT_ON) if enabled else NoOpTracerProvider()
+    )
     reader = InMemoryMetricReader()
     meter_provider = (
         MeterProvider(metric_readers=[reader]) if enabled else NoOpMeterProvider()

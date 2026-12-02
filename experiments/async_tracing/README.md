@@ -11,7 +11,12 @@ OpenTelemetry SDK is a locked **dev** dependency, not a core runtime dependency.
 
 ## Reproduce
 
-From the repository root, on Python 3.13 or 3.14:
+From the repository root, on Python 3.13 or 3.14, use a clean SDK environment
+with `OTEL_*` variables unset; in particular, `OTEL_SDK_DISABLED` must not be
+`true`. Other SDK settings, such as span limits and resource configuration, can
+change results. The SDK tracer explicitly uses the parent-based always-on
+sampler (the SDK's default without environment overrides); the tests also check
+that `OTEL_TRACES_SAMPLER=always_off` does not suppress these spans.
 
 ```sh
 uv sync --locked
@@ -26,11 +31,13 @@ module/operation pair. For example `orders.place` is the parent of
 `inventory.reserve`; a call within the currently active module is suppressed.
 Only boundaries actually entered count: an Orders → Inventory → Orders path
 would create three spans. Non-suppressed successes leave OTel status UNSET;
-exceptions and asyncio cancellation record an exception and set ERROR, with
-`error` or `cancelled` status description. Errors propagate, and context tokens
-are reset on every exit. Suppressed calls contribute to the enclosing boundary's
-outcome, not a separate span or count. The tests cover these semantics, provider
-resolution, interleaved tasks, and concurrent calls on resolved shop services.
+exceptions and asyncio cancellation set ERROR with an `error` or `cancelled`
+status description. Exception event recording is best effort: if formatting or
+recording fails, the original error still propagates but the event may be absent.
+Context tokens are reset on every exit. Suppressed calls contribute to the
+enclosing boundary's outcome, not a separate span or count. The tests cover
+these semantics, provider resolution, interleaved tasks, and concurrent calls
+on resolved shop services.
 
 The counter `shop.module.boundary.calls` has only two dimensions: fixed
 `module.name` (`orders` or `inventory`) and fixed `outcome` (`ok`, `error` or
@@ -57,11 +64,12 @@ propagation or production observability solution.
 The checked-in [measurement.json](measurement.json) is actual output of the
 command above on Windows 11 build 26200, AMD Ryzen 5 3600X, CPython 3.13.14,
 uv 0.11.13, OpenTelemetry SDK 1.45.3, ProactorEventLoop. It was taken on a
-worktree based on `458d01f0ab46f89396f3c821dc45cf835a645d18`; the measured
-`__init__.py` SHA-256 was
-`a4a6589cd0e9f0625e9031ced9e75c602355b085644415d9f53cbd72df8b396c`, and
+worktree at `85534156056763e21ffc5832dec33fce0435570b` with the cycle 2
+repairs applied but uncommitted. No `OTEL_*` environment variables were set.
+The measured `__init__.py` SHA-256 was
+`d497eb0f9b34c6c53663180432049bc876b70e9d1a40e845e7a2bbbb38daa9a9`, and
 `__main__.py` was
-`7f7ca7507df0e76f6fbd4b9b701e7d59c97c673451614833e75de700c24bc43c`.
+`1e689a42192fc63e9468c42789da65a6c2bd0dc4d31c3e252b8342c1650a8b77`.
 Idle/power conditions were not independently verified.
 
 Seven alternating-order rounds in one process compare the **same instrumented,
@@ -76,9 +84,9 @@ calls, and do not subtract timer overhead. Raw round values are in the JSON.
 
 | Mode | Median of seven round averages per call |
 |---|---:|
-| Disabled no-op OTel | 15.879 µs |
-| Enabled SDK, synchronous discard | 90.061 µs |
-| Difference | 74.182 µs (enabled/disabled 5.67×) |
+| Disabled no-op OTel | 16.666 µs |
+| Enabled SDK, synchronous discard | 95.959 µs |
+| Difference | 79.292 µs (enabled/disabled 5.76×) |
 
 This is not negligible in this tiny in-memory workload. Disabled still pays for
 explicit wrappers, context and no-op API calls; it is **not** an uninstrumented
