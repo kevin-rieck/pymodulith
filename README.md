@@ -248,6 +248,8 @@ uv run ruff format --check .
 
 The experimental [composition inventory](experiments/composition_inventory/README.md)
 formats validated declarations for review; it is not a stable core API.
+The optional [async tracing experiment](experiments/async_tracing/README.md)
+measures explicit shop module boundaries without adding a core dependency.
 
 Apply formatting with `uv run ruff format .`.
 Build a source distribution and wheel with `uv build`. CI also installs the

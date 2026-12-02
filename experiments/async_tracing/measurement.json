@@ -1,0 +1,35 @@
+{
+  "python": "3.13.14 (tags/v3.13.14:fd17997, Jun 10 2026, 13:03:48) [MSC v.1944 64 bit (AMD64)]",
+  "platform": "Windows-11-10.0.26200-SP0",
+  "processor": "AMD64 Family 23 Model 113 Stepping 0, AuthenticAMD",
+  "event_loop": "ProactorEventLoop",
+  "warmups_per_round": 500,
+  "calls_per_round": 5000,
+  "rounds": 7,
+  "round_ns_per_call": {
+    "disabled": [
+      16444.4,
+      16643.8,
+      16566.24,
+      16666.36,
+      16682.8,
+      16969.38,
+      19370.86
+    ],
+    "enabled": [
+      98485.94,
+      95097.18,
+      92956.48,
+      93115.92,
+      100173.98,
+      98228.12,
+      95958.56
+    ]
+  },
+  "median_ns_per_call": {
+    "disabled": 16666.36,
+    "enabled": 95958.56
+  },
+  "enabled_minus_disabled_ns": 79292.2,
+  "enabled_over_disabled": 5.757619540199539
+}
