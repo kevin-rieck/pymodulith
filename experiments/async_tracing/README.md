@@ -61,16 +61,21 @@ propagation or production observability solution.
 
 ## Measured overhead
 
-The checked-in [measurement.json](measurement.json) is actual output of the
-command above on Windows 11 build 26200, AMD Ryzen 5 3600X, CPython 3.13.14,
-uv 0.11.13, OpenTelemetry SDK 1.45.3, ProactorEventLoop. It was taken on a
-worktree at `85534156056763e21ffc5832dec33fce0435570b` with the cycle 2
-repairs applied but uncommitted. No `OTEL_*` environment variables were set.
-The measured `__init__.py` SHA-256 was
-`d497eb0f9b34c6c53663180432049bc876b70e9d1a40e845e7a2bbbb38daa9a9`, and
-`__main__.py` was
-`1e689a42192fc63e9468c42789da65a6c2bd0dc4d31c3e252b8342c1650a8b77`.
-Idle/power conditions were not independently verified.
+The checked-in [measurement.json](measurement.json) is the output of
+`.venv/Scripts/python.exe -B -m experiments.async_tracing` using the existing
+local environment with no `OTEL_*` variables set. The run used Windows 11
+build 26300, an AMD Ryzen 5 3600X, CPython 3.13.14 (64-bit), OpenTelemetry SDK
+1.45.3, and `ProactorEventLoop`. The starting checkout was
+`3524f6172efd3c19c75b6b7779864d6048e5f46a` with uncommitted changes to
+`experiments/async_tracing/__init__.py` (counter failure handling and resource
+factories) and `tests/test_async_tracing.py` (regression coverage).
+The benchmark source SHA-256s at run time were:
+
+- `__init__.py`: `d0622f34707add33c2f756739a2e83142536bc0952f3969dad4e44594e63654e`
+- `__main__.py`: `1e689a42192fc63e9468c42789da65a6c2bd0dc4d31c3e252b8342c1650a8b77`
+
+Idle and power conditions were not verified, and this run was not repeated on
+Python 3.14.
 
 Seven alternating-order rounds in one process compare the **same instrumented,
 pre-resolved** `orders.place` business call using no-op tracer/meter providers
@@ -84,9 +89,9 @@ calls, and do not subtract timer overhead. Raw round values are in the JSON.
 
 | Mode | Median of seven round averages per call |
 |---|---:|
-| Disabled no-op OTel | 16.666 µs |
-| Enabled SDK, synchronous discard | 95.959 µs |
-| Difference | 79.292 µs (enabled/disabled 5.76×) |
+| Disabled no-op OTel | 18.819 µs |
+| Enabled SDK, synchronous discard | 103.847 µs |
+| Difference | 85.028 µs (enabled/disabled 5.52×) |
 
 This is not negligible in this tiny in-memory workload. Disabled still pays for
 explicit wrappers, context and no-op API calls; it is **not** an uninstrumented

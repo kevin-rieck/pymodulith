@@ -32,6 +32,19 @@ def telemetry(monkeypatch):
     meter_provider.shutdown()
 
 
+@pytest.fixture
+def fail_counter_writes(telemetry, monkeypatch):
+    boundaries, _, _ = telemetry
+
+    def fail(error=RuntimeError):
+        def add(value, attributes):
+            raise error("counter write failed")
+
+        monkeypatch.setattr(boundaries.calls, "add", add)
+
+    return fail
+
+
 def points(reader):
     data = reader.get_metrics_data()
     if data is None:
@@ -84,7 +97,7 @@ def test_business_boundaries_not_provider_resolution_and_bounded_metrics(telemet
     assert all(set(p.attributes) == {"module.name", "outcome"} for p in points(reader))
 
 
-def test_errors_cancellation_and_context_restoration(telemetry):
+def test_out_of_stock_records_error_without_sku_in_metrics(telemetry):
     boundaries, exporter, reader = telemetry
 
     async def run():
@@ -97,53 +110,19 @@ def test_errors_cancellation_and_context_restoration(telemetry):
                     await orders.place("private-sku", 1)
                 assert not get_current_span().get_span_context().is_valid
                 await inventory.available("widget")
-                entered = asyncio.Event()
-
-                async def cancelled():
-                    try:
-                        with boundaries.enter("orders", "place"):
-                            entered.set()
-                            await asyncio.Event().wait()
-                    finally:
-                        assert not get_current_span().get_span_context().is_valid
-                        with boundaries.enter("inventory", "available"):
-                            pass
-
-                task = asyncio.create_task(cancelled())
-                await entered.wait()
-                task.cancel()
-                with pytest.raises(asyncio.CancelledError):
-                    await task
-                # The parent task and a later same-module operation are unaffected.
-                assert not get_current_span().get_span_context().is_valid
-                with boundaries.enter("orders", "place"):
-                    pass
 
     asyncio.run(run())
-    spans = exporter.get_finished_spans()
-    assert [s.name for s in spans] == [
+    child, parent, later = exporter.get_finished_spans()
+    assert (child.name, parent.name, later.name) == (
         "inventory.reserve",
         "orders.place",
         "inventory.available",
-        "orders.place",
-        "inventory.available",
-        "orders.place",
-    ]
-    assert [s.status.status_code for s in spans] == [
-        StatusCode.ERROR,
-        StatusCode.ERROR,
-        StatusCode.UNSET,
-        StatusCode.ERROR,
-        StatusCode.UNSET,
-        StatusCode.UNSET,
-    ]
-    assert spans[0].parent.span_id == spans[1].context.span_id
-    assert all(span.parent is None for span in spans[2:])
-    assert spans[3].status.description == "cancelled"
-    assert all(
-        s.events and s.events[0].name == "exception"
-        for s in (spans[0], spans[1], spans[3])
     )
+    assert child.parent.span_id == parent.context.span_id and later.parent is None
+    assert later.status.status_code == StatusCode.UNSET
+    for span in (child, parent):
+        assert span.status.status_code == StatusCode.ERROR
+        assert [event.name for event in span.events] == ["exception"]
     observed = {
         (p.attributes["module.name"], p.attributes["outcome"]): p.value
         for p in points(reader)
@@ -151,11 +130,69 @@ def test_errors_cancellation_and_context_restoration(telemetry):
     assert observed == {
         ("inventory", "error"): 1,
         ("orders", "error"): 1,
-        ("inventory", "ok"): 2,
-        ("orders", "cancelled"): 1,
-        ("orders", "ok"): 1,
+        ("inventory", "ok"): 1,
     }
     assert "private-sku" not in str(observed)
+
+
+def test_caught_inventory_failure_restores_orders_boundary(telemetry):
+    boundaries, exporter, reader = telemetry
+
+    async def run():
+        app = traced_shop(boundaries, {"widget": 0}, [])
+        async with app.lifespan(), app.operation() as operation:
+            inventory = await operation.get(Inventory)
+            with boundaries.enter("orders", "place"):
+                outer = get_current_span()
+                with pytest.raises(OutOfStock):
+                    await inventory.reserve("widget", 1)
+                with boundaries.enter("orders", "place"):
+                    assert get_current_span() is outer
+
+    asyncio.run(run())
+    child, parent = exporter.get_finished_spans()
+    assert (child.name, parent.name) == ("inventory.reserve", "orders.place")
+    assert child.parent.span_id == parent.context.span_id
+    assert {
+        (p.attributes["module.name"], p.attributes["outcome"]): p.value
+        for p in points(reader)
+    } == {("inventory", "error"): 1, ("orders", "ok"): 1}
+
+
+def test_counter_failure_preserves_order_receipts_and_business_error(
+    telemetry, fail_counter_writes
+):
+    boundaries, exporter, reader = telemetry
+    fail_counter_writes()
+
+    async def run():
+        app = traced_shop(boundaries, {"widget": 2}, [])
+        async with app.lifespan(), app.operation() as operation:
+            orders = await operation.get(PlaceOrder)
+            assert await orders.place("widget", 1) == Receipt("widget", 1)
+            with pytest.raises(OutOfStock, match="missing-widget"):
+                await orders.place("missing-widget", 1)
+            assert await orders.place("widget", 1) == Receipt("widget", 1)
+
+    asyncio.run(run())
+    spans = exporter.get_finished_spans()
+    assert [span.name for span in spans] == ["inventory.reserve", "orders.place"] * 3
+    assert all(span.parent is None for span in spans[1::2])
+    assert not points(reader)
+
+
+@pytest.mark.parametrize("error", [asyncio.CancelledError, BaseException])
+def test_counter_base_exception_propagates_and_restores_boundary(
+    telemetry, fail_counter_writes, error
+):
+    boundaries, exporter, _ = telemetry
+    fail_counter_writes(error)
+
+    for _ in range(2):
+        with pytest.raises(error, match="counter write failed"):
+            with boundaries.enter("orders", "place"):
+                pass
+    assert [span.name for span in exporter.get_finished_spans()] == ["orders.place"] * 2
 
 
 def test_concurrent_tasks_keep_separate_module_and_trace_context(telemetry):
@@ -246,9 +283,14 @@ def test_concurrent_resolved_orders_have_separate_traces(telemetry):
         assert child.context.trace_id == root.context.trace_id
 
 
+@pytest.mark.parametrize("counter_raises", [False, True])
 @pytest.mark.parametrize("bad_message", [False, True])
-def test_cancellation_of_orders_propagates_through_inventory(telemetry, bad_message):
+def test_cancellation_of_orders_propagates_through_inventory(
+    telemetry, fail_counter_writes, bad_message, counter_raises
+):
     boundaries, exporter, reader = telemetry
+    if counter_raises:
+        fail_counter_writes()
 
     class Unformattable(str):
         def __str__(self):
@@ -284,6 +326,7 @@ def test_cancellation_of_orders_propagates_through_inventory(telemetry, bad_mess
                 with pytest.raises(asyncio.CancelledError) as caught:
                     await task
                 assert caught.value.args[0] is message
+                assert not get_current_span().get_span_context().is_valid
 
     asyncio.run(run())
     child, parent, later = exporter.get_finished_spans()
@@ -299,15 +342,23 @@ def test_cancellation_of_orders_propagates_through_inventory(telemetry, bad_mess
         for span in (child, parent)
     )
     assert later.status.status_code == StatusCode.UNSET
-    assert all(bool(span.events) != bad_message for span in (child, parent))
-    assert {
+    for span in (child, parent):
+        assert [event.name for event in span.events] == (
+            [] if bad_message else ["exception"]
+        )
+    observed = {
         (p.attributes["module.name"], p.attributes["outcome"]): p.value
         for p in points(reader)
-    } == {
-        ("inventory", "cancelled"): 1,
-        ("orders", "cancelled"): 1,
-        ("orders", "ok"): 1,
     }
+    assert observed == (
+        {}
+        if counter_raises
+        else {
+            ("inventory", "cancelled"): 1,
+            ("orders", "cancelled"): 1,
+            ("orders", "ok"): 1,
+        }
+    )
 
 
 def test_unformattable_business_error_is_preserved(telemetry):

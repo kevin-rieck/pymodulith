@@ -2,7 +2,7 @@
 
 import asyncio
 from collections.abc import Generator
-from contextlib import contextmanager, suppress
+from contextlib import AbstractContextManager, contextmanager, suppress
 from contextvars import ContextVar
 from typing import Literal
 
@@ -65,6 +65,8 @@ class Boundaries:
         finally:
             try:
                 self.calls.add(1, {"module.name": module, "outcome": outcome})
+            except Exception:
+                pass
             finally:
                 _active_module.reset(token)
 
@@ -105,10 +107,8 @@ def traced_shop(
     inventory = Module("inventory")
 
     @inventory.resource(Stock, scope=Scope.APPLICATION)
-    @contextmanager
-    def stock() -> Generator[Stock]:
-        with stock_resource(initial, events) as resource:
-            yield resource
+    def stock() -> AbstractContextManager[Stock]:
+        return stock_resource(initial, events)
 
     @inventory.provide(Inventory, scope=Scope.APPLICATION, export=True)
     def inventory_service(stock: Stock) -> Inventory:
@@ -117,10 +117,8 @@ def traced_shop(
     orders = Module("orders", requires=[Inventory, Reporting])
 
     @orders.resource(OrderSession, scope=Scope.OPERATION, export=True)
-    @contextmanager
-    def session() -> Generator[OrderSession]:
-        with order_session(events) as resource:
-            yield resource
+    def session() -> AbstractContextManager[OrderSession]:
+        return order_session(events)
 
     @orders.provide(PlaceOrder, scope=Scope.OPERATION, export=True)
     def place_order(
